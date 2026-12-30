@@ -30,6 +30,8 @@ import {
 } from "./virgin.js";
 
 const { guilds, roles, channels } = virgin;
+
+class AccessDenied extends InputError {}
 export function startVCrew(client: Client) {
   const file =
     process.env.VCREW_DATA_FILE || resolve(dirname(process.env.DATA_FILE || "data/store.json"), "vcrew.json");
@@ -39,18 +41,18 @@ export function startVCrew(client: Client) {
   const secret = process.env.VCREW_CORE_SECRET?.trim() || "";
   if (secret.length < 32) console.warn("VCrew workspace needs VCREW_CORE_SECRET (32+ characters)");
   async function identify(id: string): Promise<Crew> {
-    if (!/^\d{17,20}$/.test(id)) throw new InputError("Invalid Discord identity.");
+    if (!/^\d{17,20}$/.test(id)) throw new AccessDenied("Invalid Discord identity.");
     const guild = await client.guilds.fetch(guilds.workforce);
     const member = await guild.members.fetch({ user: id, force: true }).catch((error) => {
-      if (error.code === 10007) throw new InputError("Join the Workforce server before accessing VCrew.");
+      if (error.code === 10007) throw new AccessDenied("Join the Workforce server before accessing VCrew.");
       throw error;
     });
     const has = (role: string) => member.roles.cache.has(role);
-    if (has(roles.suspended)) throw new InputError("Portal access is suspended.");
+    if (has(roles.suspended)) throw new AccessDenied("Portal access is suspended.");
     const manager = has(roles.management);
     const jobs = [...departments].filter(([role]) => has(role)).map(([, name]) => name);
     if (!manager && !jobs.length && ![...virgin.staff].some(has))
-      throw new InputError("A Workforce crew role is required.");
+      throw new AccessDenied("A Workforce crew role is required.");
     return {
       id,
       name: member.displayName,
@@ -88,13 +90,8 @@ export function startVCrew(client: Client) {
         return send(400, {});
       // Sign-in checks must never enrol members or return workspace records.
       if (action === "access") {
-        try {
-          await identify(discordId);
-          return send(200, { allowed: true });
-        } catch (error) {
-          if (error instanceof InputError) return send(403, { error: error.message });
-          throw error;
-        }
+        await identify(discordId);
+        return send(200, { allowed: true });
       }
       await ready;
       if (Object.values(fields).some((value) => typeof value !== "string"))
@@ -116,6 +113,7 @@ export function startVCrew(client: Client) {
       send(200, snapshot(store.read(), who));
       void tick();
     } catch (err) {
+      if (err instanceof AccessDenied) return send(403, { error: err.message });
       if (err instanceof InputError) return send(400, { error: err.message });
       if (err instanceof SyntaxError) return send(400, { error: "Invalid request." });
       console.warn("VCrew operation failed", err instanceof Error ? err.name : "unknown");

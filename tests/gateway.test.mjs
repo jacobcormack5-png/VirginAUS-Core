@@ -71,18 +71,23 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
     assert.deepEqual(await call("access"), { status: 200, data: { allowed: true } });
     roles.delete(role);
   }
-  assert.equal((await call("view")).status, 400);
+  assert.equal((await call("view")).status, 403);
   roles.add(virgin.roles.management);
   present = false;
   assert.equal((await call("access")).status, 403);
-  assert.equal((await call("view")).status, 400);
+  assert.equal((await call("view")).status, 403);
   present = true;
   assert.equal((await call("view", {}, "incorrect")).status, 401);
   assert.equal((await call("view")).data.crew[0].name, ids.name);
   assert.equal((await call("view")).data.crew.length, 1);
   roles.add(virgin.roles.suspended);
+  roles.add(virgin.roles.verified);
+  roles.add(virgin.roles.flight);
+  assert.equal((await call("schedule")).status, 403);
+  roles.delete(virgin.roles.flight);
+  roles.delete(virgin.roles.verified);
   assert.equal((await call("access")).status, 403);
-  assert.equal((await call("view")).status, 400);
+  assert.equal((await call("view")).status, 403);
   roles.delete(virgin.roles.suspended);
   roles.delete(virgin.roles.management);
   roles.add(virgin.roles.verified);
