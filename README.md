@@ -1,5 +1,9 @@
 # Virgin Australia Core
 
+## Railway variables
+
+Use .env.example as the reference. Preserve your token and client ID. VCREW_USE_ENV_IDS=true enables the supplied server, role and destination overrides. Unset it to use the bundled Virgin Australia defaults. A blank setting falls back to the individual default. Only enable overrides after checking every existing Discord ID on the service. COMMAND_GUILD_IDS adds extra servers to the four named guilds. Additional ADMIN_ROLE_IDS grant bot administration only, and STAFF_ROLE_IDS provides additional verified Workforce roles. Portal management always requires MANAGEMENT_ROLE_ID. VERIFIED_ROLE_ID is a fallback for VERIFIED_MEMBER_ROLE_ID. DEPARTMENT_ROLE_IDS is Ground, Cabin, Flight in order. FLIGHT_BOARD_CHANNEL_ID receives the schedule. FLIGHT_OPERATIONS_CHANNEL_ID receives passenger updates and defaults to the flight board. LOA_CHANNEL_ID receives absence requests. Keep management logs private.
+
 ## Connect VCrew
 
 Run one always-on Node 20+ web service from this repository. Use `npm ci`, `npm run build`, then `npm start`. The bot logs in through Discord's gateway. There is no Vercel cron job.

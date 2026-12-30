@@ -1,28 +1,67 @@
+import "dotenv/config";
 // Snowflakes are strings throughout the portal and Discord gateway.
-export const virgin = {
-  guilds: {
-    main: "1551189817319104562",
-    workforce: "1584461179898568787",
-    operations: "1584243371168501832",
-    commercial: "1576224144704413788",
-  },
-  roles: {
-    suspended: "1587887550541070346",
-    ground: "1585474376806047937",
-    cabin: "1585474324171595907",
-    flight: "1585474325484544122",
-    verified: "1585475292120612955",
-    management: "1585227519693562027",
-    review: "1584871895675830412",
-  },
-  channels: {
-    discipline: "1587829760107741368",
-    allocations: "1587829452203753533",
-    creation: "1587888253493575872",
-    absence: "1587888406015246407",
-    itinerary: "1573306715112476682",
-  },
-} as const;
+// Older Railway deployments may still have IDs from another airline.
+// Activate the overrides together, after reviewing the complete set.
+export function discordSettings(env: NodeJS.ProcessEnv) {
+  const enabled = env.VCREW_USE_ENV_IDS?.trim().toLowerCase() === "true";
+  const value = (key: string) => (enabled ? env[key]?.trim() : undefined);
+  function id(key: string, fallback: string) {
+    const raw = value(key) || fallback;
+    if (!/^\d{17,20}$/.test(raw)) throw Error("Invalid Discord ID in " + key);
+    return raw;
+  }
+  const list = value("DEPARTMENT_ROLE_IDS");
+  const mapped = list
+    ? list.split(",").map((s) => s.trim())
+    : [
+        id("GROUND_CREW_ROLE_ID", "1585474376806047937"),
+        id("CABIN_CREW_ROLE_ID", "1585474324171595907"),
+        id("FLIGHT_CREW_ROLE_ID", "1585474325484544122"),
+      ];
+  if (mapped.length !== 3 || new Set(mapped).size !== 3 || mapped.some((n) => !/^\d{17,20}$/.test(n)))
+    throw Error("DEPARTMENT_ROLE_IDS must contain three distinct IDs in Ground, Cabin, Flight order.");
+
+  const settings = {
+    guilds: {
+      main: id("MAIN_GUILD_ID", "1551189817319104562"),
+      workforce: id("DISCORD_GUILD_ID", "1584461179898568787"),
+      operations: id("OPERATIONS_GUILD_ID", "1584243371168501832"),
+      commercial: id("COMMERCIAL_GUILD_ID", "1576224144704413788"),
+    },
+    roles: {
+      suspended: id("SUSPENDED_ROLE_ID", "1587887550541070346"),
+      ground: mapped[0],
+      cabin: mapped[1],
+      flight: mapped[2],
+      verified: id("VERIFIED_MEMBER_ROLE_ID", id("VERIFIED_ROLE_ID", "1585475292120612955")),
+      management: id("MANAGEMENT_ROLE_ID", "1585227519693562027"),
+      review: id("ABSENCE_REVIEW_ROLE_ID", "1584871895675830412"),
+    },
+    channels: {
+      discipline: id("DISCIPLINE_CHANNEL_ID", "1587829760107741368"),
+      allocations: id("ALLOCATION_LOG_CHANNEL_ID", "1587829452203753533"),
+      creation: id("FLIGHT_LOG_CHANNEL_ID", "1587888253493575872"),
+      absence: id("LOA_CHANNEL_ID", "1587888406015246407"),
+      itinerary: id("FLIGHT_BOARD_CHANNEL_ID", "1573306715112476682"),
+    },
+  } as const;
+
+  const staff = new Set<string>([settings.roles.verified]);
+  for (const role of (value("STAFF_ROLE_IDS") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    if (!/^\d{17,20}$/.test(role)) throw Error("Invalid Discord ID in STAFF_ROLE_IDS");
+    staff.add(role);
+  }
+  return {
+    ...settings,
+    staff,
+    updates: id("FLIGHT_OPERATIONS_CHANNEL_ID", settings.channels.itinerary),
+  };
+}
+
+export const virgin = discordSettings(process.env);
 
 export const departments = new Map<string, string>([
   [virgin.roles.ground, "Ground crew"],

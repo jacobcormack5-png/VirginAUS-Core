@@ -49,7 +49,7 @@ export function startVCrew(client: Client) {
     if (has(roles.suspended)) throw new InputError("Portal access is suspended.");
     const manager = has(roles.management);
     const jobs = [...departments].filter(([role]) => has(role)).map(([, name]) => name);
-    if (!manager && !has(roles.verified)) throw new InputError("Workforce verification is required.");
+    if (!manager && ![...virgin.staff].some(has)) throw new InputError("Workforce verification is required.");
     return {
       id,
       name: member.displayName,
@@ -205,7 +205,7 @@ export function startVCrew(client: Client) {
     if (task.kind === "arrived" && utc >= f.departure + 75 * minute) return;
     const stage = task.kind as Stage;
     return post(
-      channels.itinerary,
+      virgin.updates,
       announcement(f, stage),
       stage === "closed" ? "check-in-closed" : stage === "departed" ? "departed" : undefined,
     );
@@ -276,7 +276,7 @@ export function startVCrew(client: Client) {
           ":t> · Arrival <t:" +
           (ts + 900) +
           ":t> in <#" +
-          channels.itinerary +
+          virgin.updates +
           ">.",
       );
       void tick();
