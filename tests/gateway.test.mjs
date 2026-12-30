@@ -14,7 +14,8 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   process.env.VCREW_CORE_SECRET = randomBytes(32).toString("hex");
   process.env.VCREW_DATA_FILE = join(dir, "operations.json");
   const sent = [];
-  const roles = new Set([virgin.roles.management]);
+  let present = true;
+  const roles = new Set();
   const ids = { id: "123456789123456789", name: "Test staff" };
   const client = {
     isReady: () => true,
@@ -23,7 +24,12 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
     guilds: {
       fetch: async (guild) => {
         if (guild === virgin.guilds.workforce)
-          return { members: { fetch: async () => ({ roles: { cache: roles }, displayName: ids.name }) } };
+          return { members: { fetch: async ({ user, force }) => {
+            assert.equal(user, ids.id);
+            assert.equal(force, true);
+            if (!present) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
+            return { roles: { cache: roles }, displayName: ids.name };
+          } } };
         assert.equal(guild, virgin.guilds.main);
         return {
           scheduledEvents: {
@@ -57,10 +63,25 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
     const data=await res.json()
     return { status: res.status, data };
   };
+  assert.equal((await call("access", {}, "incorrect")).status, 401);
+  roles.add(virgin.guilds.workforce); // @everyone
+  assert.equal((await call("access")).status, 403);
+  for (const role of [virgin.roles.ground, virgin.roles.cabin, virgin.roles.flight, virgin.roles.verified, virgin.roles.management]) {
+    roles.add(role);
+    assert.deepEqual(await call("access"), { status: 200, data: { allowed: true } });
+    roles.delete(role);
+  }
+  assert.equal((await call("view")).status, 400);
+  roles.add(virgin.roles.management);
+  present = false;
+  assert.equal((await call("access")).status, 403);
+  assert.equal((await call("view")).status, 400);
+  present = true;
   assert.equal((await call("view", {}, "incorrect")).status, 401);
   assert.equal((await call("view")).data.crew[0].name, ids.name);
   assert.equal((await call("view")).data.crew.length, 1);
   roles.add(virgin.roles.suspended);
+  assert.equal((await call("access")).status, 403);
   assert.equal((await call("view")).status, 400);
   roles.delete(virgin.roles.suspended);
   roles.delete(virgin.roles.management);

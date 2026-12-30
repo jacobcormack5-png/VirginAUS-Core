@@ -49,7 +49,8 @@ export function startVCrew(client: Client) {
     if (has(roles.suspended)) throw new InputError("Portal access is suspended.");
     const manager = has(roles.management);
     const jobs = [...departments].filter(([role]) => has(role)).map(([, name]) => name);
-    if (!manager && ![...virgin.staff].some(has)) throw new InputError("Workforce verification is required.");
+    if (!manager && !jobs.length && ![...virgin.staff].some(has))
+      throw new InputError("A Workforce crew role is required.");
     return {
       id,
       name: member.displayName,
@@ -85,6 +86,16 @@ export function startVCrew(client: Client) {
         typeof fields !== "object"
       )
         return send(400, {});
+      // Sign-in checks must never enrol members or return workspace records.
+      if (action === "access") {
+        try {
+          await identify(discordId);
+          return send(200, { allowed: true });
+        } catch (error) {
+          if (error instanceof InputError) return send(403, { error: error.message });
+          throw error;
+        }
+      }
       await ready;
       if (Object.values(fields).some((value) => typeof value !== "string"))
         return send(400, { error: "Invalid form data." });
