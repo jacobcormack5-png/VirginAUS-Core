@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve, dirname } from "node:path";
 import {
   Client,
+  Routes,
+  type APIGuildMember,
   GuildScheduledEventEntityType,
   GuildScheduledEventPrivacyLevel,
   MessageFlags,
@@ -42,12 +44,13 @@ export function startVCrew(client: Client) {
   if (secret.length < 32) console.warn("VCrew workspace needs VCREW_CORE_SECRET (32+ characters)");
   async function identify(id: string): Promise<Crew> {
     if (!/^\d{17,20}$/.test(id)) throw new AccessDenied("Invalid Discord identity.");
-    const guild = await client.guilds.fetch(guilds.workforce);
-    const member = await guild.members.fetch({ user: id, force: true }).catch((error) => {
+    // A member's roles.cache omits IDs absent from the guild role cache.
+    // Check the complete Discord response, including newly assigned suspensions.
+    const member = await client.rest.get(Routes.guildMember(guilds.workforce, id)).catch((error) => {
       if (error.code === 10007) throw new AccessDenied("Join the Workforce server before accessing VCrew.");
       throw error;
-    });
-    const has = (role: string) => member.roles.cache.has(role);
+    }) as APIGuildMember;
+    const has = (role: string) => member.roles.includes(role);
     if (has(roles.suspended)) throw new AccessDenied("Portal access is suspended.");
     const manager = has(roles.management);
     const jobs = [...departments].filter(([role]) => has(role)).map(([, name]) => name);
@@ -55,7 +58,7 @@ export function startVCrew(client: Client) {
       throw new AccessDenied("A Workforce crew role is required.");
     return {
       id,
-      name: member.displayName,
+      name: member.nick || member.user?.global_name || member.user?.username || id,
       manager,
       role: [...(manager ? ["Management"] : []), ...jobs].join(", ") || "Verified crew",
     };

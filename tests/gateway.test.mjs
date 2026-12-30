@@ -21,15 +21,15 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
     isReady: () => true,
     once: () => {},
     user: { id: "bot" },
+    rest: {
+      get: async (path) => {
+        assert.equal(path, "/guilds/" + virgin.guilds.workforce + "/members/" + ids.id);
+        if (!present) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
+        return { roles: [...roles], nick: ids.name };
+      },
+    },
     guilds: {
       fetch: async (guild) => {
-        if (guild === virgin.guilds.workforce)
-          return { members: { fetch: async ({ user, force }) => {
-            assert.equal(user, ids.id);
-            assert.equal(force, true);
-            if (!present) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
-            return { roles: { cache: roles }, displayName: ids.name };
-          } } };
         assert.equal(guild, virgin.guilds.main);
         return {
           scheduledEvents: {
