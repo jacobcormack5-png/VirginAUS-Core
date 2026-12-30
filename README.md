@@ -1,41 +1,23 @@
-# Emirates Core
+# Virgin Australia Core
 
-A TypeScript Discord operations bot for staff management and E-Crew flight, allocation and absence notifications.
+## Connect VCrew
 
-## Commands
+Run one always-on Node 20+ web service from this repository. Use `npm ci`, `npm run build`, then `npm start`. The bot logs in through Discord's gateway. There is no Vercel cron job.
 
-- `/infract` — record an infraction and notify the member by DM
-- `/suspend` — set a staff member to suspended, optionally for `12h`, `7d`, or `2w`
-- `/terminate` — set a staff member to terminated
-- `/verify` — verify a member with an approved department role, grant the verified-member role, and restore active status
-- `/promote` — administrator-only promotion to a selected Discord role with a recorded reason and member DM
-- `/role` — administrator-only role management with add and remove actions
-- `/embed` — administrator-only two-part message with a top image embed and a secondary text embed
-- `/personnel-verification` — submit a workforce verification request with Roblox username, Discord member, roleplay name, department, and email
-- `/profile` — administrator-only view of verification, status, infraction count, and flight allocations
+1. Set `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` for the Virgin Australia Core application. The host supplies `PORT`. Use a permanent disk for `VCREW_DATA_FILE` (e.g. `/var/data/vcrew.json`) and `DATA_FILE` (e.g. `/var/data/store.json`). Keep these files outside the checkout. Run only one instance against them.
+2. Generate a random server credential, e.g. `openssl rand -hex 32`. Set the same `VCREW_CORE_SECRET` on Core and VCrew's production Vercel environment. Set `VCREW_CORE_URL` on Vercel to this bot's public HTTPS origin. Redeploy both services. Do not expose either server setting in public JS or supply the bot token to VCrew.
+3. Install the app with bot and applications.commands in Main, Workforce, Operations and Commercial. IDs, channels and roles are strings in src/virgin.ts. Ensure the previous bot's environment overrides and guild registrations are reviewed before release. The client needs permission to read Workforce members, view and send in the configured text channels, attach files and create external scheduled events in Main. Give permission to mention the absence review role there or make it mentionable. Restrict case and absence logs to authorised staff.
+4. Open the portal, sign in with an approved Discord account and check Management → Crew directory. Core matches the verified Discord ID, refreshes the Workforce display name and departments, and requires Verified or Management. Suspended takes precedence. Registration is idempotent. Management actions are checked again in Core. New case records generate logs only; use the existing staff commands separately for actual Discord moderation.
+5. Test with a private staging guild and test channel overrides before publishing real operations. Run `npm test` for the simulated delivery, timing, permissions and persistence tests. GET /health indicates gateway readiness. POST /api/vcrew requires the shared server credential. The old Supabase claims bridge is opt-in via VCREW_LEGACY_SUPABASE_URL. Leave that unset for VCrew.
 
-## Setup
+## Flights
 
-1. Install Node.js 20 or later and run `npm install`.
-2. Copy `.env.example` to `.env` and fill in the Discord application values.
-3. Invite the bot from the Discord Developer Portal with the `bot` and `applications.commands` scopes.
-4. Give the bot **Manage Roles**, **Create Public Threads**, **Send Messages in Threads**, and **Kick Members**. Place its role above managed staff roles and members it may remove.
-5. Run `npm run dev` for development or `npm run build && npm start` for production.
+Create a flight in VCrew → Management → Flight schedule. Enter a UTC date and HH:MM, gate, route and 737 variant. The bot logs creation, creates the external event in Main and sends the linked itinerary. Assign a linked member the Host duty or use a Workforce manager.
 
-Commands register to `DISCORD_GUILD_ID` at startup, so updates normally appear immediately. Data is stored atomically in `data/store.json`; set `DATA_FILE` to place it elsewhere. For more than one bot process, replace the file store with a shared database.
+Run `/flight_host flight:VA520 departure:23:55 game:https://www.roblox.com/games/123` with the actual HTTPS game link. Enter the scheduled UTC departure. Use the optional UTC date YYYY-MM-DD if more than one future service matches. Repeating the command cannot start a second host.
 
-The bot runs a Discord server health check at startup and every hour. Set `HEALTH_LOG_CHANNEL_ID` to record status, gateway latency, uptime, connected servers, and member counts in Discord. If omitted, it falls back to `AUDIT_CHANNEL_ID`; checks are always written to the Render console logs.
+Core posts in the itinerary channel. Check-in opens at T−15 minutes (immediately if already within that window). At T it closes check-in with the first supplied PNG, then posts departure with the second PNG. Arrival posts at T+15 minutes. The queue persists across restarts, retries failed posts and skips expired passenger notices. The five-second polling interval and Discord rate limits can delay delivery. Keep the service awake.
 
-Set `VERIFICATION_CHANNEL_ID` to a private Human Resources channel before using `/personnel-verification`, because verification requests include applicant email addresses.
+## Other operations
 
-## Access model
-
-Members with a role in `ADMIN_ROLE_IDS` can use the administrator commands. Discord server administrators have full access. Flight scheduling, cancellation, claiming, allocations and leave-of-absence submissions and reviews are managed in E-Crew.
-
-Infractions, suspensions, and terminations are posted to `DISCIPLINE_CHANNEL_ID` and sent to the affected member by DM with the matching status banner when their privacy settings permit it. E-Crew absence submissions notify the configured `LOA_CHANNEL_ID`, and the bot sends absence status updates to the applicant by DM.
-
-The flight board (channel `1553207618783420557`) displays schedule announcements only. Flights created through the Crew Portal are claimed in eCrew; the bot watches portal claims to create scheduled events in the main Emirates server. All flight and allocation actions are handled in E-Crew. The bot needs **Manage Events** in the main server.
-
-Commands register in `DISCORD_GUILD_ID`, `MAIN_GUILD_ID`, and each server listed in `COMMAND_GUILD_IDS`. The bot must be invited to every listed server with the `bot` and `applications.commands` scopes. A registration failure for one server is logged without stopping the bot in the other servers.
-
-Suspensions update the configured Discord roles. Terminations update the role in the main Emirates server and attempt to kick the member from every other server shared with the bot. The bot must be invited to those servers with **Kick Members** permission, and its highest role must be above the member being removed. `DISCORD_GUILD_ID` is always treated as the main Emirates server and is excluded from cross-server removal.
+Crew allocations, new absence requests and disciplinary actions have separate destinations. The absence alert mentions only the configured reviewer role. The Discord notice contains no absence reason. Vacancy and applicant reviews share the Vacancies area in VCrew. Keep the workspace file private since it contains staff submissions and disciplinary records. The bot stores portal records separately from its pre-existing command history.

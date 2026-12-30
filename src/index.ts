@@ -1,3 +1,5 @@
+import { startVCrew } from "./vcrew.js";
+import { virgin, departments, disciplineMessage, VA } from "./virgin.js";
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -11,24 +13,25 @@ import { flightScheduledEmbed } from "./flightAnnouncement.js";
 const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; };
 const token = required("DISCORD_TOKEN");
 const clientId = required("DISCORD_CLIENT_ID");
-const guildId = required("DISCORD_GUILD_ID");
-const suspendedRoleId = "1475912735995986091";
+const guildId = virgin.guilds.workforce;
+const suspendedRoleId = virgin.roles.suspended;
 const ids = (name: string) => new Set((process.env[name] ?? "").split(",").map(v => v.trim()).filter(Boolean));
 const adminRoles = ids("ADMIN_ROLE_IDS");
-const departmentRoles = new Set((process.env.DEPARTMENT_ROLE_IDS || "1469401496125968437,1469401496125968438,1469401496125968440").split(",").map(v => v.trim()).filter(Boolean));
-const verifiedMemberRole = process.env.VERIFIED_MEMBER_ROLE_ID || "1469401496125968441";
-const verificationRequestChannelId = process.env.VERIFICATION_REQUEST_CHANNEL_ID || "1480949438313922661";
-const mainGuildId = process.env.MAIN_GUILD_ID || "1456046303044833322";
-const commandGuildIds = new Set([guildId, mainGuildId, ...(process.env.COMMAND_GUILD_IDS || "1469402055893324052,1465721609636806883,1456046303044833322,1546567648807227503").split(",").map(v => v.trim()).filter(Boolean)]);
+adminRoles.add(virgin.roles.management);
+const departmentRoles = new Set<string>(departments.keys());
+const verifiedMemberRole = virgin.roles.verified;
+const verificationRequestChannelId = process.env.VERIFICATION_REQUEST_CHANNEL_ID || "";
+const mainGuildId = virgin.guilds.main;
+const commandGuildIds = new Set([guildId, ...Object.values(virgin.guilds), ...ids("COMMAND_GUILD_IDS")]);
 const store = new Store(process.env.DATA_FILE || "data/store.json");
 const channels = {
-  flightBoard: "1553207618783420557",
-  discipline: process.env.DISCIPLINE_CHANNEL_ID || "1571516271013662730",
-  promotions: "1569485412672733234",
-  loa: process.env.LOA_CHANNEL_ID || "1571516309097676880",
-  allocations: process.env.ALLOCATION_LOG_CHANNEL_ID || "1551715442974916749",
-  flightLogs: process.env.FLIGHT_LOG_CHANNEL_ID || "1571514947748368414",
-  verification: process.env.VERIFICATION_LOG_CHANNEL_ID || "1552753248597704855",
+  flightBoard: virgin.channels.itinerary,
+  discipline: virgin.channels.discipline,
+  promotions: process.env.PROMOTIONS_CHANNEL_ID || "",
+  loa: virgin.channels.absence,
+  allocations: virgin.channels.allocations,
+  flightLogs: virgin.channels.creation,
+  verification: process.env.VERIFICATION_LOG_CHANNEL_ID || "",
 };
 const bannerFiles = {
   infraction: new URL("../assets/infraction.png", import.meta.url),
@@ -48,7 +51,7 @@ const hasRole = (member: GuildMember, roles: Set<string>) => member.roles.cache.
 const isAdmin = (member: GuildMember) => member.permissions.has("Administrator") || hasRole(member, adminRoles);
 const formatFlightNumber = (value: string) => {
   const compact = value.toUpperCase().replace(/\s+/g, "");
-  return compact.startsWith("EK") && compact.length > 2 ? `EK ${compact.slice(2)}` : value.trim().toUpperCase();
+  return compact.startsWith("VA") && compact.length > 2 ? `VA ${compact.slice(2)}` : value.trim().toUpperCase();
 };
 const formatAirportInput = (value: string) => value.length <= 4 ? value.toUpperCase() : value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 const airportNames: Record<string, string> = {
@@ -86,29 +89,8 @@ async function sendToChannel(channelId: string, payload: Parameters<Extract<Awai
 }
 
 async function postDiscipline(title: string, targetId: string, moderatorId: string, reason: string, recordId: string, extra?: string, previousRoles?: string) {
-  const bannerName = title.toLowerCase() as "infraction" | "suspension" | "termination";
-  if (title === "Termination") {
-    const issuedAt = Math.floor(Date.now() / 1000);
-    const notice = new EmbedBuilder().setColor(0xd71920).setTitle("<:EKP17:1554203863354179724> Termination").setDescription(
-      `> <@${targetId}> has received a termination notice to their personal profile on **<t:${issuedAt}:F>** with their previous roles being ${previousRoles || "No roles recorded"}.`
-    ).addFields(
-      { name: "Reason", value: reason, inline: true },
-      { name: "Reference ID", value: `\`${recordId}\``, inline: true },
-      { name: "Issued By", value: `<@${moderatorId}>`, inline: true },
-    ).setTimestamp();
-    await sendToChannel(channels.discipline, { content: `<@${targetId}>`, embeds: [notice] });
-    return;
-  }
-  const header = new EmbedBuilder().setColor(0xd71920).setImage(`attachment://${bannerName}.png`);
-  const notice = new EmbedBuilder().setColor(0xd71920).setTitle(`<:EKP12:1572294969807339742> ${title} Log`).setDescription(
-    `The following member has received a penalty to their personal profile following the details below. A member of Human Resources should verify this ${title.toLowerCase()}.`
-  ).addFields(
-    { name: "Reason", value: reason, inline: true },
-    { name: "Reference ID", value: `\`${recordId}\``, inline: true },
-    { name: "Issued By", value: `<@${moderatorId}>`, inline: true },
-  ).setTimestamp();
-  if (extra) notice.addFields({ name: "Details", value: extra });
-  await sendToChannel(channels.discipline, { content: `<@${targetId}>`, files: [banner(bannerName)], embeds: [header, notice] });
+  const content = disciplineMessage(title, targetId, reason, recordId);
+  await sendToChannel(channels.discipline, { content, allowedMentions: { parse: [] } });
 }
 
 async function notifyDiscipline(targetId: string, title: string, reason: string, recordId: string, extra?: string) {
@@ -146,7 +128,7 @@ async function removeFlightEvent(flight: Flight) {
     else db.flights.push({...flight,status:"cancelled"});
   });
   await publishing.get(eventKey(flight))?.catch(()=>undefined);
-  const guild = await client.guilds.fetch("1456046303044833322");
+  const guild = await client.guilds.fetch(mainGuildId);
   const savedId = store.snapshot().flights.find(f=>f.id===flight.id)?.eventId;
   for (const event of (await guild.scheduledEvents.fetch()).values()) {
     if (event.creatorId !== client.user?.id) continue;
@@ -174,7 +156,7 @@ function createFlightEvent(flight: Flight) {
 async function publishFlightEvent(flight: Flight) {
   const start = new Date(flight.departure);
   if (start.valueOf() <= Date.now()) throw new Error("The flight departure must be in the future to create a scheduled event.");
-  const guild = await client.guilds.fetch("1456046303044833322");
+  const guild = await client.guilds.fetch(mainGuildId);
   const existing = (await guild.scheduledEvents.fetch()).find(event =>
     event.creatorId === client.user?.id && event.name === formatFlightNumber(flight.number).slice(0,100)
     && event.scheduledStartTimestamp === start.valueOf()
@@ -184,19 +166,19 @@ async function publishFlightEvent(flight: Flight) {
   const image = await readFile(fileURLToPath(eventImages[imageIndex]));
   return guild.scheduledEvents.create({
     name: formatFlightNumber(flight.number).slice(0, 100),
-    description: `<:EKtail:1457013383575376126> **${formatFlightNumber(flight.number)}** has been scheduled to depart from __${airportDisplayName(flight.origin)}__ flying onboard our ${flight.aircraft}. Passengers are recommended to join 15 minutes before the departure time.\n-# Services include a full selection of all premium classes, lounge access and upgrades purchased through our Skywards Loyalty Programme.`,
+    description: `<:virgin:1554454437739626496> **${formatFlightNumber(flight.number)}** has been scheduled to depart from __${airportDisplayName(flight.origin)}__ flying onboard our ${flight.aircraft}. Passengers are recommended to join 15 minutes before the departure time.\n-# Services include a full selection of all premium classes, lounge access and upgrades purchased through our Velocity Frequent Flyer programme.`,
     image,
     scheduledStartTime: start,
     scheduledEndTime: new Date(start.valueOf() + 3 * 60 * 60 * 1000),
     privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
     entityType: GuildScheduledEventEntityType.External,
     entityMetadata: { location: `${flight.origin} → ${flight.destination}` },
-    reason: `Emirates Core flight ${flight.id} claimed`,
+    reason: `Virgin Australia Core flight ${flight.id} claimed`,
   });
 }
 
 async function setStatusRoles(member: GuildMember, status: "active" | "suspended" | "terminated") {
-  const verified = process.env.VERIFIED_ROLE_ID, suspended = suspendedRoleId, terminated = process.env.TERMINATED_ROLE_ID;
+  const verified = verifiedMemberRole, suspended = suspendedRoleId, terminated = process.env.TERMINATED_ROLE_ID;
   const remove = [verified, suspended, terminated].filter((id): id is string => Boolean(id));
   if (remove.length) await member.roles.remove(remove.filter(id => member.roles.cache.has(id))).catch(() => undefined);
   const add = status === "active" ? verified : status === "suspended" ? suspended : terminated;
@@ -226,7 +208,7 @@ async function runServerCheck() {
     const channelId = process.env.HEALTH_LOG_CHANNEL_ID || process.env.AUDIT_CHANNEL_ID;
     if (channelId) {
       const serverLines = guilds.map(guild => `${guild.available ? "Online" : "Unavailable"} — **${guild.name}** (${guild.members} members)`).join("\n") || "No connected servers";
-      await sendToChannel(channelId, { embeds: [new EmbedBuilder().setColor(guilds.every(guild => guild.available) ? 0x2e8b57 : 0xd71920).setTitle("Emirates Core Server Check").addFields(
+      await sendToChannel(channelId, { embeds: [new EmbedBuilder().setColor(guilds.every(guild => guild.available) ? 0x2e8b57 : 0xd71920).setTitle("Virgin Australia Core Server Check").addFields(
         { name: "Bot Status", value: record.status, inline: true },
         { name: "Gateway Latency", value: `${record.pingMs} ms`, inline: true },
         { name: "Uptime", value: `${Math.floor(uptimeSeconds / 3600)}h ${Math.floor((uptimeSeconds % 3600) / 60)}m`, inline: true },
@@ -241,12 +223,13 @@ async function runServerCheck() {
 }
 
 client.once(Events.ClientReady, ready => {
-  console.log(`Emirates Core online as ${ready.user.tag}`);
+  console.log(`Virgin Australia Core online as ${ready.user.tag}`);
   void runServerCheck();
   setInterval(() => void runServerCheck(), 6 * 60 * 60 * 1000).unref();
 });
 client.on(Events.Error, error => console.error("Discord client error:", error));
 client.on("interactionCreate", async interaction => {
+  if (interaction.isChatInputCommand() && interaction.commandName === "flight_host") return vcrew.host(interaction);
   // Gracefully reject stale commands while Discord refreshes its registered command list.
   const retiredCommands = new Set(["create-flight", "cancel-flight", "flights-allocate", "loa"]);
   if (interaction.isAutocomplete() && retiredCommands.has(interaction.commandName)) {
@@ -254,10 +237,14 @@ client.on("interactionCreate", async interaction => {
     return;
   }
   if (interaction.isChatInputCommand() && retiredCommands.has(interaction.commandName)) {
-    await interaction.reply({ content: "This command has moved to E-Crew. Please use the portal.", flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    await interaction.reply({ content: "This command has moved to VCrew. Please use the portal.", flags: MessageFlags.Ephemeral }).catch(() => undefined);
     return;
   }
   if (interaction.isChatInputCommand() && interaction.commandName === "personnel-verification") {
+    if (!verificationRequestChannelId || !channels.verification) {
+      await interaction.reply({content:"Workforce verification channels are not configured.", flags:MessageFlags.Ephemeral});
+      return;
+    }
     if (!interaction.inGuild() || interaction.channelId !== verificationRequestChannelId) {
       await interaction.reply({ content: `Personnel verification requests must be submitted in <#${verificationRequestChannelId}>.`, flags: MessageFlags.Ephemeral });
       return;
@@ -297,10 +284,10 @@ client.on("interactionCreate", async interaction => {
         new ButtonBuilder().setCustomId(`personnel-verify:decline:${discordUser.id}`).setLabel("Decline").setStyle(ButtonStyle.Danger),
       );
       await sendToChannel(channels.verification, {
-        content: "<@&1481786070428291238>",
-        allowedMentions: { roles: ["1481786070428291238"] },
+        content: `<@&${virgin.roles.review}>`,
+        allowedMentions: { roles: [virgin.roles.review] },
         embeds: [new EmbedBuilder().setColor(0xd71920).setTitle(
-          "<:EKP12:1572294969807339742> Verification Request"
+          "<:virgin:1554454437739626496> Verification Request"
         ).setDescription(
           `> <@${discordUser.id}> has requested verification to be given access to the Workforce Server. All details are listed below.`
         ).addFields(
@@ -333,7 +320,7 @@ client.on("interactionCreate", async interaction => {
           new ButtonBuilder().setCustomId(`personnel-verify:decline:${targetId}`).setLabel("Decline").setStyle(ButtonStyle.Danger).setDisabled(true),
         );
         await interaction.message.edit({ components: [disabled] });
-        await client.users.fetch(targetId).then(user => user.send("Your Emirates personnel verification request was declined.")).catch(() => undefined);
+        await client.users.fetch(targetId).then(user => user.send("Your Virgin Australia personnel verification request was declined.")).catch(() => undefined);
         await interaction.editReply("Verification request declined and the applicant was notified.");
         return;
       }
@@ -388,7 +375,7 @@ client.on("interactionCreate", async interaction => {
           await message.edit({ components: [disabled] });
         }
       }
-      await client.users.fetch(targetId).then(user => user.send(`Your Emirates personnel verification was approved. You received: ${selectedRoles.map(role => role!.name).join(", ")}.`)).catch(() => undefined);
+      await client.users.fetch(targetId).then(user => user.send(`Your Virgin Australia personnel verification was approved. You received: ${selectedRoles.map(role => role!.name).join(", ")}.`)).catch(() => undefined);
       await interaction.editReply(`<@${targetId}> was verified and received ${selectedRoles.map(role => role!.toString()).join(", ")}.`);
     } catch (error) {
       console.error(error);
@@ -411,9 +398,9 @@ client.on("interactionCreate", async interaction => {
       } else {
         await interaction.message.edit({ components: [] }).catch(() => undefined);
       }
-      await interaction.editReply("This action has moved to E-Crew. Please use the portal.");
+      await interaction.editReply("This action has moved to VCrew. Please use the portal.");
     } catch (error) {
-      console.warn("Could not retire legacy E-Crew control:", error);
+      console.warn("Could not retire legacy VCrew control:", error);
     }
     return;
   }
@@ -429,6 +416,7 @@ client.on("interactionCreate", async interaction => {
   try {
     const member = await interaction.guild!.members.fetch(interaction.user.id);
     const adminOnly = new Set(["infract", "suspend", "terminate", "verify", "promote", "role", "embed", "profile"]);
+    if (adminOnly.has(interaction.commandName) && interaction.guildId !== virgin.guilds.workforce && !["embed"].includes(interaction.commandName)) throw new Error("Use this staff command in Workforce.");
     if (adminOnly.has(interaction.commandName) && !isAdmin(member)) throw new Error("You need an administrator role to use this command.");
 
     const now = new Date().toISOString();
@@ -454,10 +442,10 @@ client.on("interactionCreate", async interaction => {
       const kicked: string[] = [], failed: string[] = [];
       if (action === "terminate") {
         for (const guild of client.guilds.cache.values()) {
-          if (guild.id === mainGuildId) continue;
+          if (guild.id === mainGuildId || !Object.values<string>(virgin.guilds).includes(guild.id)) continue;
           const otherMember = await guild.members.fetch(target.id).catch(() => null);
           if (!otherMember) continue;
-          await otherMember.kick(`Emirates Core termination ${id}: ${reason}`).then(() => kicked.push(guild.name)).catch(() => failed.push(guild.name));
+          await otherMember.kick(`Virgin Australia Core termination ${id}: ${reason}`).then(() => kicked.push(guild.name)).catch(() => failed.push(guild.name));
         }
       }
       const kickResult = action === "terminate" ? ` Removed from ${kicked.length} other server(s).${failed.length ? ` Could not remove from: ${failed.join(", ")}.` : ""}` : "";
@@ -474,6 +462,7 @@ client.on("interactionCreate", async interaction => {
       await store.update(db => { db.profiles[target.id] = { userId: target.id, verified: true, status: "active", department: department.name, departmentRoleId: department.id, verifiedAt: now }; });
       await interaction.editReply(`${target} is now verified for ${departmentRole} and has received ${memberRole}.`);
     } else if (interaction.commandName === "promote") {
+      if (!channels.promotions) throw Error("Set PROMOTIONS_CHANNEL_ID before issuing a promotion.");
       const target = interaction.options.getMember("user") as GuildMember;
       const selectedRole = interaction.options.getRole("role", true);
       const reason = interaction.options.getString("reason", true);
@@ -489,7 +478,7 @@ client.on("interactionCreate", async interaction => {
       const dmDelivered = await target.send({ embeds: [new EmbedBuilder().setColor(0xd4af37).setTitle("Promotion Notice").setDescription(
         `You have been promoted to ${role}.\n\n**Reason:** ${reason}\n**Reference ID:** \`${id}\``
       ).setTimestamp()] }).then(() => true).catch(error => { console.warn(`Could not DM promotion to ${target.id}:`, error); return false; });
-      await sendToChannel(channels.promotions, { content: `<@${target.id}>`, embeds: [new EmbedBuilder().setColor(0xd4af37).setTitle("<:EKP12:1572294969807339742> Promotion Log").setDescription(
+      await sendToChannel(channels.promotions, { content: `<@${target.id}>`, embeds: [new EmbedBuilder().setColor(0xd4af37).setTitle("<:virgin:1554454437739626496> Promotion Log").setDescription(
         "The following member has received a Promotion to their personal profile following the details below. A member of Human Resources should verify this Promotion."
       ).addFields(
         { name: "Reason", value: reason, inline: true },
@@ -558,11 +547,12 @@ client.on("interactionCreate", async interaction => {
   }
 });
 
-const crewProject = "https://qwvvzzmofyuywjkmdzgr.supabase.co";
+const crewProject = process.env.VCREW_LEGACY_SUPABASE_URL?.replace(/\/$/, "") || "";
 function cleanSetting(value?: string) {
   return value?.trim().replace(/^"(.+)"$|^'(.+)'$/, "$1$2").trim() || "";
 }
 function crewConfigError() {
+  if (!crewProject) return "Optional legacy portal disabled";
   const setting = cleanSetting(process.env.ECREW_SUPABASE_URL) || cleanSetting(process.env.SUPABASE_URL);
   const key = ["ECREW_SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_KEY", "SUPABASE_SERVICE_ROLE"]
     .map(name => cleanSetting(process.env[name])).find(Boolean);
@@ -579,7 +569,7 @@ function crewConfigError() {
   return null;
 }
 const configError = crewConfigError();
-if (configError) console.warn("Role sync configuration:", configError);
+if (configError && crewProject) console.warn("Role sync configuration:", configError);
 
 function watchCrewClaims() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -635,6 +625,7 @@ function watchCrewClaims() {
 }
 
 await store.init();
+const vcrew = startVCrew(client);
 watchCrewClaims();
 if (process.env.PORT) {
   const port = Number(process.env.PORT);
@@ -644,6 +635,8 @@ if (process.env.PORT) {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
+
+    if (url.pathname === "/api/vcrew") return vcrew.endpoint(request, response);
 
     if (url.pathname === "/health") {
       sendJson(200, { status: "ok", bot: client.user?.tag ?? "starting" });
@@ -733,9 +726,9 @@ if (process.env.PORT) {
         console.warn(`Could not fetch Discord roles for ${discordId}:`, error);
         const code = error && typeof error === "object" && "code" in error ? error.code : null;
         if (code === 10007 || code === 10013)
-          sendJson(404, { error: "Member was not found in the Emirates crew server" });
+          sendJson(404, { error: "Member was not found in the Virgin Australia crew server" });
         else if (code === 50001 || code === 10004 || code === 50013)
-          sendJson(502, { error: "Emirates Core cannot access the configured Discord server" });
+          sendJson(502, { error: "Virgin Australia Core cannot access the configured Discord server" });
         else
           sendJson(503, { error: "Discord role lookup failed. Try again shortly." });
       }
@@ -745,7 +738,7 @@ if (process.env.PORT) {
     sendJson(404, { error: "Not found" });
   }).listen(port, "0.0.0.0", () => console.log(`Health and portal API listening on port ${port}`));
 }
-startSupabaseBridge(client, channels, store, async data => {
+if (!configError && crewProject) startSupabaseBridge(client, channels, store, async data => {
   if (!data.flight_id || !data.flight_code || !data.departure_at) return;
   await cancelEvent({id:"PORTAL-"+data.flight_id,number:data.flight_code,origin:data.origin,destination:data.destination,
     departure:data.departure_at,aircraft:"",capacity:24,status:"cancelled",allocations:[]});

@@ -5,6 +5,11 @@ const user = (c: CommandWithOptions) => c.addUserOption(o => o.setName("user").s
 const reason = (c: CommandWithOptions) => c.addStringOption(o => o.setName("reason").setDescription("Reason").setRequired(true).setMaxLength(500));
 
 export const commands = [
+  new SlashCommandBuilder().setName("flight_host").setDescription("Host a scheduled Virgin Australia flight and start its passenger announcements")
+    .addStringOption(o => o.setName("flight").setDescription("Scheduled VCrew flight, e.g. VA520").setRequired(true).setMaxLength(8))
+    .addStringOption(o => o.setName("departure").setDescription("Scheduled departure in UTC (HH:MM, 24-hour clock)").setRequired(true).setMaxLength(5))
+    .addStringOption(o => o.setName("game").setDescription("HTTPS link to the flight game").setRequired(true).setMaxLength(500))
+    .addStringOption(o=>o.setName("date").setDescription("UTC departure date YYYY-MM-DD if this service repeats").setMaxLength(10)),
   reason(user(new SlashCommandBuilder().setName("promote").setDescription("Promote a member to a new role")))
     .addRoleOption(o => o.setName("role").setDescription("Role the member is being promoted to").setRequired(true)),
   user(new SlashCommandBuilder().setName("role").setDescription("Add or remove a member role"))
