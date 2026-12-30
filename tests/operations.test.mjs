@@ -140,6 +140,13 @@ test("Flight tasks persist across restarts and competing host calls", async () =
     const restored = new WorkspaceFile(file);
     await restored.init();
     assert.equal(restored.read().tasks.length, 6);
+    const { id } = restored.read().flights[0];
+    await restored.change((w) => changeWorkspace(w, manager, "cancelFlight", { id }, base));
+    const reopened = new WorkspaceFile(file);
+    await reopened.init();
+    assert.deepEqual(reopened.read().flights, []);
+    assert.deepEqual(reopened.read().tasks.map((t) => t.kind), ["deleteEvent"]);
+    assert.throws(() => hostFlight(reopened.read(), manager, "520", "00:05", "https://www.roblox.com/games/123", base));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

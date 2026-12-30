@@ -4,6 +4,7 @@ import { resolve, dirname } from "node:path";
 import {
   Client,
   Routes,
+  RESTJSONErrorCodes,
   type APIGuildMember,
   GuildScheduledEventEntityType,
   GuildScheduledEventPrivacyLevel,
@@ -136,13 +137,25 @@ export function startVCrew(client: Client) {
         allowedMentions: { parse: [] as never[], roles: task.kind === "absence" ? [roles.review] : [] },
         files: file ? [resolve("assets", file + ".png")] : [],
       };
+      if (!store.read().tasks.some((job) => job.id === task.id)) return;
       await channel.send(delivery);
     };
     if (task.kind === "absence") return post(channels.absence, absenceMessage);
     if (task.kind === "discipline")
       return post(channels.discipline, disciplineMessage(v.type, v.person, v.reason, v.ref));
+    if (task.kind === "deleteEvent") {
+      // Read the latest ID in case event creation completed during cancellation.
+      const eventId = store.read().tasks.find((job) => job.id === task.id)?.values.eventId;
+      if (!eventId) return;
+      try {
+        await client.rest.delete(Routes.guildScheduledEvent(guilds.main, eventId));
+      } catch (error) {
+        if ((error as { code?: number }).code !== RESTJSONErrorCodes.UnknownGuildScheduledEvent) throw error;
+      }
+      return;
+    }
     const f = store.read().flights.find((row) => row.id === v.id);
-    if (!f) throw Error("Scheduled flight missing");
+    if (!f) return; // A cancellation can invalidate an already selected task.
     const start = Math.floor(f.departure / 1000);
     if (task.kind === "schedule") {
       if (f.departure <= Date.now()) return;
@@ -171,9 +184,17 @@ export function startVCrew(client: Client) {
               f.aircraft +
               " · Check in opens 15 minutes before departure.",
           }));
-        await store.change((db) => {
-          db.flights.find((x) => x.id === f.id)!.eventId = event.id;
+        const active = await store.change((db) => {
+          const flight = db.flights.find((x) => x.id === f.id);
+          if (!flight) {
+            const deletion = db.tasks.find((t) => t.kind === "deleteEvent" && t.values.id === f.id);
+            if (deletion) deletion.values.eventId = event.id;
+            return false;
+          }
+          flight.eventId = event.id;
+          return true;
         });
+        if (!active) return;
         f.eventId = event.id;
       }
       return post(channels.itinerary, itinerary(f));
@@ -234,6 +255,7 @@ export function startVCrew(client: Client) {
         .tasks.filter((t) => t.at <= Date.now())
         .sort((a, b) => a.at - b.at);
       for (const task of tasks) {
+        if (!store.read().tasks.some((job) => job.id === task.id)) continue;
         try {
           await deliver(task);
           await store.change((db) => {
@@ -247,7 +269,8 @@ export function startVCrew(client: Client) {
             (error as { code?: unknown }).code || "check permissions",
           );
           await store.change((db) => {
-            const job = db.tasks.find((t) => t.id === task.id)!;
+            const job = db.tasks.find((t) => t.id === task.id);
+            if (!job) return;
             job.tries++;
             job.at = Date.now() + Math.min(300, 5 * 2 ** Math.min(6, job.tries)) * 1000;
           });

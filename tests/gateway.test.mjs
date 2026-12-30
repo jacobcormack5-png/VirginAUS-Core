@@ -14,6 +14,7 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   process.env.VCREW_CORE_SECRET = randomBytes(32).toString("hex");
   process.env.VCREW_DATA_FILE = join(dir, "operations.json");
   const sent = [];
+  const deleted = [];
   let present = true;
   const roles = new Set();
   const ids = { id: "123456789123456789", name: "Test staff" };
@@ -22,6 +23,7 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
     once: () => {},
     user: { id: "bot" },
     rest: {
+      delete: async (path) => deleted.push(path),
       get: async (path) => {
         assert.equal(path, "/guilds/" + virgin.guilds.workforce + "/members/" + ids.id);
         if (!present) throw Object.assign(new Error("Unknown Member"), { code: 10007 });
@@ -122,4 +124,16 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   assert.match(sent.find((m) => m.id === ch.itinerary).content, /events\/\d+\/999/);
   assert.deepEqual(sent.find((m) => m.id === ch.absence).allowedMentions.roles, [virgin.roles.review]);
   assert(!sent.find((m) => m.id === ch.absence).content.includes("Private reason"));
+  roles.delete(virgin.roles.management);
+  assert.equal((await call("cancelFlight", { id })).status, 400);
+  assert.equal((await call("view")).data.flights.length, 1);
+  roles.add(virgin.roles.management);
+  const cancelled = await call("cancelFlight", { id });
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual(cancelled.data.flights, []);
+  for (let tries = 0; tries < 100 && !deleted.length; tries++)
+    await new Promise((r) => setTimeout(r, 12));
+  assert.deepEqual(deleted, ["/guilds/" + virgin.guilds.main + "/scheduled-events/999"]);
+  assert.equal((await call("cancelFlight", { id })).status, 400);
+  assert.equal((await call("allocate", { id, user: ids.id, role: "Host" })).status, 400);
 });

@@ -202,6 +202,16 @@ export function changeWorkspace(
   } else {
     manager();
     switch (action) {
+      case "cancelFlight": {
+        const index = db.flights.findIndex((flight) => flight.id === raw.id);
+        const flight = db.flights[index];
+        check(flight && flight.departure > now, "Only an upcoming flight can be cancelled.");
+        db.flights.splice(index, 1);
+        // The roster, allocations and pending announcements disappear in one file update.
+        db.tasks = db.tasks.filter((task) => task.values.id !== flight.id);
+        queue(db, "deleteEvent", { id: flight.id, eventId: flight.eventId || "" });
+        break;
+      }
       case "schedule": {
         const values = fields(raw, ["from", "to", "gate", "aircraft", "code", "date", "time"], 65);
         const code = normaliseCode(values.code);
