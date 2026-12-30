@@ -12,7 +12,6 @@ import { flightScheduledEmbed } from "./flightAnnouncement.js";
 
 const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; };
 const token = required("DISCORD_TOKEN");
-const clientId = required("DISCORD_CLIENT_ID");
 const guildId = virgin.guilds.workforce;
 const suspendedRoleId = virgin.roles.suspended;
 const ids = (name: string) => new Set((process.env[name] ?? "").split(",").map(v => v.trim()).filter(Boolean));
@@ -185,47 +184,8 @@ async function setStatusRoles(member: GuildMember, status: "active" | "suspended
   if (add) await member.roles.add(add);
 }
 
-let serverCheckRunning = false;
-async function runServerCheck() {
-  if (serverCheckRunning || !client.isReady()) return;
-  serverCheckRunning = true;
-  try {
-    const guilds = client.guilds.cache.map(guild => ({
-      id: guild.id,
-      name: guild.name,
-      available: guild.available,
-      members: guild.memberCount,
-    }));
-    const uptimeSeconds = Math.floor(process.uptime());
-    const record = {
-      checkedAt: new Date().toISOString(),
-      status: client.ws.status === 0 ? "Online" : `Gateway state ${client.ws.status}`,
-      pingMs: Math.round(client.ws.ping),
-      uptimeSeconds,
-      guilds,
-    };
-    console.log("Discord server check:", JSON.stringify(record));
-    const channelId = process.env.HEALTH_LOG_CHANNEL_ID || process.env.AUDIT_CHANNEL_ID;
-    if (channelId) {
-      const serverLines = guilds.map(guild => `${guild.available ? "Online" : "Unavailable"} — **${guild.name}** (${guild.members} members)`).join("\n") || "No connected servers";
-      await sendToChannel(channelId, { embeds: [new EmbedBuilder().setColor(guilds.every(guild => guild.available) ? 0x2e8b57 : 0xd71920).setTitle("Virgin Australia Core Server Check").addFields(
-        { name: "Bot Status", value: record.status, inline: true },
-        { name: "Gateway Latency", value: `${record.pingMs} ms`, inline: true },
-        { name: "Uptime", value: `${Math.floor(uptimeSeconds / 3600)}h ${Math.floor((uptimeSeconds % 3600) / 60)}m`, inline: true },
-        { name: "Connected Servers", value: serverLines.slice(0, 1024) },
-      ).setTimestamp()] });
-    }
-  } catch (error) {
-    console.error("Discord server check failed:", error);
-  } finally {
-    serverCheckRunning = false;
-  }
-}
-
 client.once(Events.ClientReady, ready => {
   console.log(`Virgin Australia Core online as ${ready.user.tag}`);
-  void runServerCheck();
-  setInterval(() => void runServerCheck(), 6 * 60 * 60 * 1000).unref();
 });
 client.on(Events.Error, error => console.error("Discord client error:", error));
 client.on("interactionCreate", async interaction => {
@@ -638,11 +598,6 @@ if (process.env.PORT) {
 
     if (url.pathname === "/api/vcrew") return vcrew.endpoint(request, response);
 
-    if (url.pathname === "/health") {
-      sendJson(200, { status: "ok", bot: client.user?.tag ?? "starting" });
-      return;
-    }
-
     if (url.pathname === "/api/roles" && request.method === "GET") {
       const crewId = url.searchParams.get("crewId");
       const discordId = url.searchParams.get("discordId")?.trim() ?? "";
@@ -736,7 +691,7 @@ if (process.env.PORT) {
     }
 
     sendJson(404, { error: "Not found" });
-  }).listen(port, "0.0.0.0", () => console.log(`Health and portal API listening on port ${port}`));
+  }).listen(port, "0.0.0.0", () => console.log(`Portal API listening on port ${port}`));
 }
 if (!configError && crewProject) startSupabaseBridge(client, channels, store, async data => {
   if (!data.flight_id || !data.flight_code || !data.departure_at) return;
@@ -744,6 +699,9 @@ if (!configError && crewProject) startSupabaseBridge(client, channels, store, as
     departure:data.departure_at,aircraft:"",capacity:24,status:"cancelled",allocations:[]});
 });
 await client.login(token);
+
+const clientId = process.env.DISCORD_CLIENT_ID?.trim() || client.application?.id;
+if (!clientId) throw new Error("Discord did not return an application ID at login");
 
 const rest = new REST({ version: "10" }).setToken(token);
 for (const commandGuildId of commandGuildIds) {
