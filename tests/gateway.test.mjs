@@ -94,8 +94,21 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   assert.equal((await call("view")).status, 403);
   roles.delete(virgin.roles.suspended);
   roles.delete(virgin.roles.management);
+  // Verified alone grants ordinary portal access, even on a first visit.
   roles.add(virgin.roles.verified);
-  assert.equal((await call("schedule")).status, 400);
+  assert.equal((await call("access")).status, 200);
+  const verified = await call("view");
+  assert.equal(verified.status, 200);
+  assert.equal(verified.data.manager, false);
+  assert.equal(verified.data.crew[0].role, "Verified crew");
+  assert.equal((await call("notice", { title: "Test", body: "Test", audience: "crew" })).status, 400);
+  roles.add(virgin.roles.suspended);
+  assert.equal((await call("view")).status, 403);
+  roles.delete(virgin.roles.suspended);
+  roles.delete(virgin.roles.verified);
+  assert.equal((await call("view")).status, 403);
+  roles.add(virgin.roles.verified);
+  assert.equal((await call("view")).status, 200);
   roles.add(virgin.roles.management);
   const start = new Date(Date.now() + 45 * 60000).toISOString();
   const schedule = await call("schedule", {

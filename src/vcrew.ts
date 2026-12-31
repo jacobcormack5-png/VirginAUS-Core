@@ -53,16 +53,17 @@ export function startVCrew(client: Client) {
     }) as APIGuildMember;
     const has = (role: string) => member.roles.includes(role);
     if (has(roles.suspended)) throw new AccessDenied("Portal access is suspended.");
+    const verified = has(roles.verified);
     const manager = has(roles.management);
     const jobs = [...departments].filter(([role]) => has(role)).map(([, name]) => name);
-    if (!manager && !jobs.length && ![...virgin.staff].some(has))
-      throw new AccessDenied("A Workforce crew role is required.");
+    if (!verified && !manager && !jobs.length && ![...virgin.staff].some(has))
+      throw new AccessDenied("A Workforce Verified or crew role is required.");
     return {
       id,
       name: member.nick || member.user?.global_name || member.user?.username || id,
       manager,
       departments: ["ground", "cabin", "flight"].filter((key) => has(roles[key as "ground" | "cabin" | "flight"])),
-      role: [...(manager ? ["Management"] : []), ...jobs].join(", ") || "Verified crew",
+      role: [...(manager ? ["Management"] : []), ...jobs].join(", ") || (verified ? "Verified crew" : "Staff"),
     };
   }
 
