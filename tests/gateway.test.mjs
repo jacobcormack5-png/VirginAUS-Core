@@ -14,6 +14,7 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   process.env.VCREW_CORE_SECRET = randomBytes(32).toString("hex");
   process.env.VCREW_DATA_FILE = join(dir, "operations.json");
   const sent = [];
+  const direct = [];
   const deleted = [];
   let present = true;
   const roles = new Set();
@@ -44,6 +45,7 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
         };
       },
     },
+    users: { send: async (to, data) => direct.push({ to, ...data }) },
     channels: {
       fetch: async (id) => ({ isSendable: () => true, send: async (data) => sent.push({ id, ...data }) }),
     },
@@ -121,6 +123,10 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   const ch = virgin.channels;
   assert.deepEqual(new Set(sent.map((m) => m.id)), new Set(Object.values(ch)));
   assert.equal(sent.length, 5);
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].to, ids.id);
+  assert.equal(direct[0].content, sent.find((m) => m.id === ch.discipline).content);
+  assert.deepEqual(direct[0].allowedMentions.parse, []);
   assert.match(sent.find((m) => m.id === ch.itinerary).content, /events\/\d+\/999/);
   assert.deepEqual(sent.find((m) => m.id === ch.absence).allowedMentions.roles, [virgin.roles.review]);
   assert(!sent.find((m) => m.id === ch.absence).content.includes("Private reason"));

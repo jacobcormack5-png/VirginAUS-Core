@@ -199,20 +199,15 @@ export function announcement(f: Service, stage: Stage) {
 }
 
 export function disciplineMessage(type: string, user: string, reason: string, id: string) {
-  const penalty =
-    type === "Suspension" ? "a suspension" : type === "Termination" ? "a termination" : "an infraction";
-  return (
-    "## " +
-    VA +
-    " Infraction\n<@" +
-    user +
-    "> has received " +
-    penalty +
-    " for the following reasons:\n" +
-    reason +
-    "\n\n-# <:14289805411260825801:1584865016384069632> If you think this was a mistake please open a support ticket and ask for the Chief People Officer.\n" +
-    id
-  );
+  const penalty = type === "Suspension" ? "a suspension" : type === "Termination" ? "a termination" : "an infraction";
+  return [
+    "## " + VA + " " + type,
+    "<@" + user + "> has received " + penalty + " for the following reasons:",
+    reason,
+    "",
+    "-# <:14289805411260825801:1584865016384069632> If you think this was a mistake, please open a support ticket and ask for the Chief People Officer.",
+    id,
+  ].join("\n");
 }
 export const absenceMessage =
   "<@&" +

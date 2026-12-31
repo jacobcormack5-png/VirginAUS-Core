@@ -61,6 +61,7 @@ export function startVCrew(client: Client) {
       id,
       name: member.nick || member.user?.global_name || member.user?.username || id,
       manager,
+      departments: ["ground", "cabin", "flight"].filter((key) => has(roles[key as "ground" | "cabin" | "flight"])),
       role: [...(manager ? ["Management"] : []), ...jobs].join(", ") || "Verified crew",
     };
   }
@@ -81,7 +82,7 @@ export function startVCrew(client: Client) {
       let size = 0;
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > 32000) return send(413, {});
+        if (size > 320000) return send(413, {});
         chunks.push(chunk);
       }
       const { discordId, action, fields = {} } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -141,6 +142,24 @@ export function startVCrew(client: Client) {
       await channel.send(delivery);
     };
     if (task.kind === "absence") return post(channels.absence, absenceMessage);
+    if (task.kind === "disciplineDM") {
+      const content = disciplineMessage(v.type, v.person, v.reason, v.ref);
+      try {
+        await client.users.send(v.person, {
+          content,
+          allowedMentions: { parse: [] },
+          nonce: task.id.replaceAll("-", "").slice(0, 24),
+          enforceNonce: true,
+        });
+      } catch (err) {
+        if ((err as { code?: number }).code !== 50007) throw err;
+        await store.change((db) => {
+          const record = db.cases.find((c) => c.ref === v.ref);
+          if (record) record.dm = "DM blocked";
+        });
+      }
+      return;
+    }
     if (task.kind === "discipline")
       return post(channels.discipline, disciplineMessage(v.type, v.person, v.reason, v.ref));
     if (task.kind === "deleteEvent") {

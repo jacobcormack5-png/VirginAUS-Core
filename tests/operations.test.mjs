@@ -97,7 +97,9 @@ test("Logs and applications stay private and vacancies retain submissions", () =
     { person: crew.id, type: "Suspension", reason: "Missed check-in" },
     base,
   );
-  assert.equal(snapshot(db, crew).cases.length, 0);
+  assert.equal(snapshot(db, crew).cases[0].reason, "Missed check-in");
+  assert.deepEqual(snapshot(db, { ...crew, id: "999" }).cases, []);
+  assert.throws(() => changeWorkspace(db, crew, "removeCase", { id: db.cases[0].id }, base));
   assert(
     disciplineMessage("Suspension", crew.id, "Missed check-in", db.cases[0].ref).includes(db.cases[0].ref),
   );
@@ -150,4 +152,51 @@ test("Flight tasks persist across restarts and competing host calls", async () =
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Personal tasks, staff notices and department documents are filtered before transmission", () => {
+  const db = fresh();
+  const pilot = { ...crew, departments: ["flight"] };
+  const other = { ...crew, id: "999", departments: ["cabin"] };
+  const update = (who, action, fields) => changeWorkspace(db, who, action, fields, base);
+  update(pilot, "todo", { title: "Check roster" });
+  const {id} = db.todos[0];
+  assert.throws(() => update(other, "deleteTodo", {id}));
+  assert.deepEqual(snapshot(db, manager).todos, []);
+  update(pilot, "todo", {id, title:"Check gate"});
+  update(pilot, "toggleTodo", {id});
+  assert.equal(snapshot(db, pilot).todos[0].done, "yes");
+  update(pilot, "deleteTodo", {id});
+  assert.equal(db.todos.length, 0);
+
+  const notice = { title: "Briefing", body: "Meeting", audience: "management" };
+  assert.throws(() => update(pilot, "notice", notice));
+  update(manager, "notice", notice);
+  assert.deepEqual(snapshot(db, pilot).notices, []);
+  update(manager, "notice", { ...notice, id:db.notices[0].id, audience:"crew" });
+  assert.equal(snapshot(db, pilot).notices.length, 1);
+  update(manager, "removeNotice", {id:db.notices[0].id});
+  assert.deepEqual(db.notices, []);
+
+  const doc = {category:db.documentGroups[0].id, title:"Handbook", body:"Private text", audience:"flight",visibility:"live"};
+  assert.throws(() => update(pilot, "document", doc));
+  assert.throws(() => update(manager, "document", {...doc,audience:"crew"}));
+  update(manager, "document", doc);
+  const documents = (user) => snapshot(db,user).documentGroups[0].documents;
+  assert.equal(documents(pilot)[0].body,doc.body);
+  assert.deepEqual(documents(other),[]);
+  assert.deepEqual(documents({...pilot, departments:[]}),[]);
+  update(manager,"publishDocument",{id:documents(manager)[0].id});
+  assert.deepEqual(documents(pilot),[]);
+  assert.equal(documents(manager).length,1);
+});
+
+test("Removing a disciplinary record clears both pending notifications and private records", () => {
+  const db=fresh();
+  enrol(db,crew);
+  changeWorkspace(db,manager,"case",{person:crew.id,type:"Suspension",reason:"Missed check-in"},base);
+  assert.deepEqual(db.tasks.map(t=>t.kind),["discipline","disciplineDM"]);
+  changeWorkspace(db,manager,"removeCase",{id:db.cases[0].id},base);
+  assert.equal(db.tasks.length,0);
+  assert.deepEqual(snapshot(db,crew).cases,[]);
 });

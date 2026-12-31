@@ -7,12 +7,19 @@ export interface Crew {
   id: string;
   name: string;
   role: string;
+  departments?: string[];
   manager: boolean;
 }
 type RecordFields = Record<string, string>;
 type Entry = RecordFields & { id: string };
 export type Task = { id: string; kind: string; at: number; values: RecordFields; tries: number };
+type DocumentGroup = { id: string; name: string; documents: Entry[] };
+const defaultGroups = ["Department handbooks", "Agreements", "Training", "IT support"];
+const handbook = defaultGroups[0];
 export type Workspace = {
+  todos: Entry[];
+  notices: Entry[];
+  documentGroups: DocumentGroup[];
   crew: Crew[];
   jobs: Entry[];
   applications: Entry[];
@@ -27,6 +34,9 @@ export const fresh = (): Workspace => ({
   applications: [],
   leave: [],
   cases: [],
+  todos: [],
+  notices: [],
+  documentGroups: defaultGroups.map((name) => ({ id: name, name, documents: [] })),
   flights: [],
   tasks: [],
 });
@@ -39,7 +49,7 @@ export class WorkspaceFile {
   async init() {
     await mkdir(dirname(this.path), { recursive: true });
     try {
-      this.current = JSON.parse(await readFile(this.path, "utf8"));
+      this.current = { ...fresh(), ...JSON.parse(await readFile(this.path, "utf8")) };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
@@ -95,7 +105,16 @@ export function snapshot(db: Workspace, who: Crew, now = Date.now()) {
       .map((j) => ({ ...j, open: j.open === "yes" })),
     applications: db.applications.filter(mine),
     leave: db.leave.filter(mine),
-    cases: who.manager ? db.cases : [],
+    cases: db.cases.filter(mine),
+    todos: db.todos.filter((t) => t.person === who.id),
+    notices: db.notices.filter((n) => who.manager || n.audience === "crew"),
+    documentGroups: db.documentGroups.map((group) => ({
+      ...group,
+      documents: group.documents
+        .filter((doc) => who.manager || (doc.live === "yes" &&
+          (doc.audience === "crew" && group.id !== handbook || who.departments?.includes(doc.audience))))
+        .map((doc) => ({ ...doc, published: doc.live === "yes" })),
+    })),
     flights: db.flights
       .filter((f) => f.departure + 15 * minute > now)
       .map((f) => ({
@@ -126,6 +145,19 @@ export function changeWorkspace(
   const day = new Date(now).toISOString().slice(0, 10);
   const manager = () => check(who.manager, "Workforce Management is required.");
   if (action === "view") return;
+  if (action === "todo" || action === "toggleTodo" || action === "deleteTodo") {
+    const index = db.todos.findIndex((t) => t.id === raw.id && t.person === actor);
+    if (action === "todo" && !raw.id) {
+      db.todos.push({ id, person: actor, title: fields(raw, ["title"], 120).title, done: "no" });
+    } else {
+      const task = db.todos[index];
+      check(task, "Task not found.");
+      if (action === "deleteTodo") db.todos.splice(index, 1);
+      else if (action === "toggleTodo") task.done = task.done === "yes" ? "no" : "yes";
+      else task.title = fields(raw, ["title"], 120).title;
+    }
+    return;
+  }
   if (action === "leave") {
     const values = fields(raw, ["start", "end", "type", "reason"]);
     check(
@@ -202,6 +234,82 @@ export function changeWorkspace(
   } else {
     manager();
     switch (action) {
+      case "notice": {
+        const { title, audience } = fields(raw, ["title", "audience"], 120);
+        const { body } = fields(raw, ["body"], 4000);
+        check(["crew", "management"].includes(audience), "Select a notice audience.");
+        const entry = { id, title, audience, body, date: day, author: actor };
+        if (raw.id) {
+          const index = db.notices.findIndex((n) => n.id === raw.id);
+          check(index >= 0, "Notice not found.");
+          db.notices.splice(index, 1);
+        }
+        db.notices.unshift(entry);
+        break;
+      }
+      case "removeNotice": {
+        const index = db.notices.findIndex((n) => n.id === raw.id);
+        check(index >= 0, "Notice not found.");
+        db.notices.splice(index, 1);
+        break;
+      }
+      case "removeCase": {
+        const index = db.cases.findIndex((c) => c.id === raw.id);
+        check(index >= 0, "Case not found.");
+        const [removed] = db.cases.splice(index, 1);
+        db.tasks = db.tasks.filter((t) => !t.kind.startsWith("discipline") || t.values.ref !== removed.ref);
+        break;
+      }
+      case "category":
+      case "removeCategory": {
+        const groups = db.documentGroups;
+        const current = groups.find((group) => group.id === raw.id);
+        check(!raw.id || current, "Category not found.");
+        if (action === "removeCategory") {
+          check(current && current.id !== handbook && !current.documents.length, "This category cannot be removed.");
+          groups.splice(groups.indexOf(current), 1);
+          break;
+        }
+        const { name } = fields(raw, ["name"], 60);
+        check(!/^(all|wellbeing)$/i.test(name) && !groups.some((g) => g !== current &&
+          g.name.toLowerCase() === name.toLowerCase()), "Choose another category name.");
+        const position = Number(raw.position);
+        check(Number.isInteger(position) && position >= 0 && position <= groups.length, "Invalid category position.");
+        const group = current || { id, name, documents: [] };
+        if (current) groups.splice(groups.indexOf(current), 1);
+        group.name = name;
+        groups.splice(position, 0, group);
+        break;
+      }
+      case "document":
+      case "publishDocument":
+      case "removeDocument": {
+        const source = db.documentGroups.find((g) => g.documents.some((d) => d.id === raw.id));
+        const doc = source?.documents.find((d) => d.id === raw.id);
+        check(!raw.id || doc, "Document not found.");
+        if (action !== "document") {
+          check(source && doc, "Choose a document.");
+          if (action === "removeDocument") source.documents.splice(source.documents.indexOf(doc), 1);
+          else doc.live = doc.live === "yes" ? "no" : "yes";
+          break;
+        }
+        const target = db.documentGroups.find((g) => g.id === raw.category);
+        check(target, "Choose an existing category.");
+        const { title, audience } = fields(raw, ["title", "audience"], 120);
+        check(["ground", "cabin", "flight", "management", "crew"].includes(audience), "Choose a valid audience.");
+        check(target.id !== handbook || audience !== "crew", "Choose a department or Management for this handbook.");
+        check(!target.documents.some((d) => d !== doc && d.title.toLowerCase() === title.toLowerCase()), "Title already in use.");
+        const body = raw.body?.trim() || "";
+        const link = raw.link?.trim() || "";
+        check((body || link) && body.length <= 50000 && link.length <= 2048, "Add valid text or a link.");
+        if (link) {
+          const url = URL.canParse(link) && new URL(link);
+          check(url && url.protocol === "https:" && !url.username && !url.password, "Enter a valid HTTPS link.");
+        }
+        if (source && doc) source.documents.splice(source.documents.indexOf(doc), 1);
+        target.documents.push({ id: doc?.id || id, body, link, title, audience, live: raw.visibility === "live" ? "yes" : "no" });
+        break;
+      }
       case "cancelFlight": {
         const index = db.flights.findIndex((flight) => flight.id === raw.id);
         const flight = db.flights[index];
@@ -261,7 +369,9 @@ export function changeWorkspace(
         );
         const ref = "VA-" + id.slice(0, 8).toUpperCase();
         db.cases.unshift({ id, person, type, reason, status: "Open", date: day, ref });
-        queue(db, "discipline", { person, type, reason, ref });
+        const delivery = { person, type, reason, ref };
+        queue(db, "discipline", delivery);
+        queue(db, "disciplineDM", delivery);
         break;
       }
       case "close": {
