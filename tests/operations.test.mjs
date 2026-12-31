@@ -8,7 +8,7 @@ import {
   announcement,
   itinerary,
   stageTimes,
-  disciplineMessage,
+  disciplineEmbed,
   absenceMessage,
   virgin,
 } from "../dist/virgin.js";
@@ -100,9 +100,17 @@ test("Logs and applications stay private and vacancies retain submissions", () =
   assert.equal(snapshot(db, crew).cases[0].reason, "Missed check-in");
   assert.deepEqual(snapshot(db, { ...crew, id: "999" }).cases, []);
   assert.throws(() => changeWorkspace(db, crew, "removeCase", { id: db.cases[0].id }, base));
-  assert(
-    disciplineMessage("Suspension", crew.id, "Missed check-in", db.cases[0].ref).includes(db.cases[0].ref),
-  );
+  for (const type of ["Infraction", "Suspension", "Termination"]) {
+    const reason = "A".repeat(1600);
+    const embed = disciplineEmbed(type, crew.id, reason, db.cases[0].ref);
+    assert.equal(embed.title, type);
+    assert.equal(embed.color, 0xd71920);
+    assert(embed.description.includes("<@" + crew.id + ">"));
+    assert(embed.description.includes(reason));
+    assert(embed.description.includes("Chief People Officer"));
+    assert(embed.description.length <= 4096);
+    assert(embed.footer.text.includes(db.cases[0].ref));
+  }
   changeWorkspace(db, manager, "job", { title: "Captain", dept: "Flying", description: "Pilot" }, base);
   const job = db.jobs[0].id;
   const answer = {

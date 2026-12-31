@@ -1,5 +1,5 @@
 import { startVCrew } from "./vcrew.js";
-import { virgin, departments, disciplineMessage, VA } from "./virgin.js";
+import { virgin, departments, disciplineEmbed, VA } from "./virgin.js";
 import "dotenv/config";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -88,8 +88,8 @@ async function sendToChannel(channelId: string, payload: Parameters<Extract<Awai
 }
 
 async function postDiscipline(title: string, targetId: string, moderatorId: string, reason: string, recordId: string, extra?: string, previousRoles?: string) {
-  const content = disciplineMessage(title, targetId, reason, recordId);
-  await sendToChannel(channels.discipline, { content, allowedMentions: { parse: [] } });
+  const embed = disciplineEmbed(title, targetId, reason, recordId);
+  await sendToChannel(channels.discipline, { embeds: [embed], allowedMentions: { parse: [] } });
 }
 
 async function notifyDiscipline(targetId: string, title: string, reason: string, recordId: string, extra?: string) {

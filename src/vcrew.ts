@@ -25,7 +25,7 @@ import {
   announcement,
   itinerary,
   absenceMessage,
-  disciplineMessage,
+  disciplineEmbed,
   departments,
   virgin,
   minute,
@@ -128,11 +128,11 @@ export function startVCrew(client: Client) {
 
   async function deliver(task: Task) {
     const v = task.values;
-    const post = async (channelId: string, content: string, file?: string) => {
+    const post = async (channelId: string, content: string | ReturnType<typeof disciplineEmbed>, file?: string) => {
       const channel = await client.channels.fetch(channelId);
       if (!channel?.isSendable()) throw Error("Cannot send in configured channel");
       const delivery = {
-        content,
+        ...(typeof content === "string" ? { content } : { embeds: [content] }),
         nonce: task.id.replaceAll("-", "").slice(0, 24),
         enforceNonce: true,
         allowedMentions: { parse: [] as never[], roles: task.kind === "absence" ? [roles.review] : [] },
@@ -143,10 +143,10 @@ export function startVCrew(client: Client) {
     };
     if (task.kind === "absence") return post(channels.absence, absenceMessage);
     if (task.kind === "disciplineDM") {
-      const content = disciplineMessage(v.type, v.person, v.reason, v.ref);
+      const embed = disciplineEmbed(v.type, v.person, v.reason, v.ref);
       try {
         await client.users.send(v.person, {
-          content,
+          embeds: [embed],
           allowedMentions: { parse: [] },
           nonce: task.id.replaceAll("-", "").slice(0, 24),
           enforceNonce: true,
@@ -161,7 +161,7 @@ export function startVCrew(client: Client) {
       return;
     }
     if (task.kind === "discipline")
-      return post(channels.discipline, disciplineMessage(v.type, v.person, v.reason, v.ref));
+      return post(channels.discipline, disciplineEmbed(v.type, v.person, v.reason, v.ref));
     if (task.kind === "deleteEvent") {
       // Read the latest ID in case event creation completed during cancellation.
       const eventId = store.read().tasks.find((job) => job.id === task.id)?.values.eventId;

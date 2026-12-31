@@ -198,16 +198,21 @@ export function announcement(f: Service, stage: Stage) {
   return message[stage];
 }
 
-export function disciplineMessage(type: string, user: string, reason: string, id: string) {
+export function disciplineEmbed(type: string, user: string, reason: string, id: string) {
   const penalty = type === "Suspension" ? "a suspension" : type === "Termination" ? "a termination" : "an infraction";
-  return [
-    "## " + VA + " " + type,
-    "<@" + user + "> has received " + penalty + " for the following reasons:",
-    reason,
-    "",
-    "-# <:14289805411260825801:1584865016384069632> If you think this was a mistake, please open a support ticket and ask for the Chief People Officer.",
-    id,
-  ].join("\n");
+  return {
+    color: 0xd71920,
+    title: type,
+    description: [
+      VA + " <@" + user + "> has received " + penalty + ".",
+      "",
+      "**Reason**",
+      reason,
+      "",
+      "<:14289805411260825801:1584865016384069632> If you think this was a mistake, please open a support ticket and ask for the Chief People Officer.",
+    ].join("\n"),
+    footer: { text: "Case ID · " + id },
+  };
 }
 export const absenceMessage =
   "<@&" +

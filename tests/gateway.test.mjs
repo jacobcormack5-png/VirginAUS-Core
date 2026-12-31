@@ -125,7 +125,12 @@ test("Portal bridge validates credentials and Workforce permissions and delivers
   assert.equal(sent.length, 5);
   assert.equal(direct.length, 1);
   assert.equal(direct[0].to, ids.id);
-  assert.equal(direct[0].content, sent.find((m) => m.id === ch.discipline).content);
+  const log = sent.find((m) => m.id === ch.discipline);
+  assert.equal(log.content, undefined);
+  assert.equal(direct[0].content, undefined);
+  assert.equal(log.embeds.length, 1);
+  assert.deepEqual(direct[0].embeds, log.embeds);
+  assert.deepEqual(log.allowedMentions.parse, []);
   assert.deepEqual(direct[0].allowedMentions.parse, []);
   assert.match(sent.find((m) => m.id === ch.itinerary).content, /events\/\d+\/999/);
   assert.deepEqual(sent.find((m) => m.id === ch.absence).allowedMentions.roles, [virgin.roles.review]);
